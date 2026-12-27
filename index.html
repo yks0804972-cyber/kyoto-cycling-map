@@ -1,0 +1,573 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>京都サイクリングマップ</title>
+
+  <link rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+
+  <style>
+    body {
+      margin: 0;
+      font-family: sans-serif;
+      color: #333;
+    }
+
+    header {
+      padding: 10px 12px;
+      background: white;
+      border-bottom: 1px solid #ddd;
+    }
+
+    h1 {
+      font-size: 18px;
+      margin: 0 0 8px;
+    }
+
+    .section-label {
+      font-size: 12px;
+      color: #666;
+      margin: 8px 0 5px;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    button, .map-link {
+      padding: 8px 11px;
+      border: 1px solid #bbb;
+      border-radius: 7px;
+      background: white;
+      color: #333;
+      font-size: 13px;
+      text-decoration: none;
+      cursor: pointer;
+    }
+
+    button.active {
+      background: #315f83;
+      border-color: #315f83;
+      color: white;
+    }
+
+    #status {
+      font-size: 12px;
+      color: #666;
+      margin-top: 8px;
+    }
+
+    #map {
+      height: calc(100vh - 205px);
+      min-height: 400px;
+      width: 100%;
+    }
+
+    .region-label {
+      color: #444;
+      font-size: 14px;
+      font-weight: bold;
+      white-space: nowrap;
+      text-shadow:
+        1px 1px 3px white,
+        -1px -1px 3px white,
+        1px -1px 3px white,
+        -1px 1px 3px white;
+    }
+
+    .legend {
+      font-size: 12px;
+      margin-top: 8px;
+      color: #555;
+    }
+
+    .legend span {
+      margin-right: 12px;
+    }
+
+    .station-dot {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #315f83;
+      border: 2px solid white;
+      vertical-align: middle;
+      margin-right: 4px;
+      box-shadow: 0 0 2px #333;
+    }
+
+    @media (max-width: 600px) {
+      h1 { font-size: 17px; }
+      #map { height: calc(100vh - 230px); }
+    }
+  </style>
+</head>
+
+<body>
+
+<header>
+  <h1>京都サイクリングマップ</h1>
+
+  <div class="section-label">地域を選択</div>
+  <div class="controls" id="regionButtons">
+    <button class="active" onclick="selectRegion('全域', this)">全域</button>
+    <button onclick="selectRegion('洛中', this)">洛中</button>
+    <button onclick="selectRegion('洛東', this)">洛東</button>
+    <button onclick="selectRegion('洛西', this)">洛西</button>
+    <button onclick="selectRegion('洛北', this)">洛北</button>
+    <button onclick="selectRegion('洛南', this)">洛南</button>
+  </div>
+
+  <div class="section-label">表示する情報</div>
+  <div class="controls">
+    <button id="plannedSpotsButton" onclick="togglePlannedSpots()">訪問予定 ON</button>
+    <button id="otherSpotsButton" onclick="toggleOtherSpots()">その他観光地 ON</button>
+    <button id="shopsButton" onclick="toggleShops()">お店 ON</button>
+    <button id="exhibitionsButton" onclick="toggleExhibitions()">展示・施設 ON</button>
+    <button id="stationsButton" onclick="toggleStations()">鉄道駅 ON</button>
+    <button onclick="showMyLocation()">現在地を表示</button>
+    <a class="map-link"
+      href="https://www.city.kyoto.lg.jp/kotsu/page/0000019770.html"
+      target="_blank" rel="noopener">公式バス路線図</a>
+    <button onclick="resetMap()">全域に戻る</button>
+  </div>
+
+  <div class="legend">
+    <span>● 観光地</span>
+    <span><i class="station-dot"></i>鉄道駅</span>
+  </div>
+
+  <div id="status">観光地と鉄道駅を表示しています。</div>
+</header>
+
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<!-- 別ファイルに分けたデータを読み込む -->
+<script src="data/spots.js"></script>
+<script src="data/stations.js"></script>
+<script src="data/places.js"></script>
+
+<script>
+  // --------------------------------
+  // 1. 地図の初期設定
+  // --------------------------------
+
+  const map = L.map('map').setView([35.015, 135.755], 12);
+
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+
+  L.control.scale({
+    metric: true,
+    imperial: false
+  }).addTo(map);
+
+
+  // --------------------------------
+  // 2. 地域名の表示
+  // --------------------------------
+
+  const regions = [
+    { name: '洛北', lat: 35.075, lng: 135.765 },
+    { name: '洛西', lat: 35.025, lng: 135.690 },
+    { name: '洛中', lat: 35.010, lng: 135.755 },
+    { name: '洛東', lat: 35.000, lng: 135.815 },
+    { name: '洛南', lat: 34.940, lng: 135.755 }
+  ];
+
+  const regionLabels = L.layerGroup();
+
+  regions.forEach(region => {
+    L.marker([region.lat, region.lng], {
+      icon: L.divIcon({
+        className: '',
+        html: `<div class="region-label">${region.name}</div>`,
+        iconSize: [60, 20],
+        iconAnchor: [30, 10]
+      }),
+      interactive: false
+    }).addTo(regionLabels);
+  });
+
+  regionLabels.addTo(map);
+
+
+  // --------------------------------
+  // 3. 観光地マーカーを作成
+  // 4. 鉄道駅マーカーを作成
+  // --------------------------------
+
+  const plannedSpotLayer = L.layerGroup();
+  const otherSpotLayer = L.layerGroup();
+  const shopLayer = L.layerGroup();
+  const exhibitionLayer = L.layerGroup();
+  const stationLayer = L.layerGroup();
+
+  // --------------------------------
+  // 5. 地域別の表示範囲
+  // --------------------------------
+
+  const regionBounds = {
+    '洛中': [[35.000, 135.730], [35.032, 135.778]],
+    '洛東': [[34.975, 135.765], [35.040, 135.815]],
+    '洛西': [[34.990, 135.660], [35.040, 135.745]],
+    '洛北': [[35.020, 135.710], [35.125, 135.800]],
+    '洛南': [[34.920, 135.730], [34.995, 135.790]]
+  };
+
+
+  // --------------------------------
+  // 6. 表示状態
+  // --------------------------------
+
+let currentRegion = '全域';
+
+let showPlannedSpots = true;
+let showOtherSpots = true;
+let showShops = true;
+let showExhibitions = true;
+let showStationLayer = true;
+
+function createPinIcon(color, number = null) {
+  return L.divIcon({
+    className: '',
+    html: `
+      <div style="
+        width: 26px;
+        height: 26px;
+        background-color: ${color};
+        border: 2px solid white;
+        border-radius: 50%;
+        box-shadow: 0 1px 4px rgba(0,0,0,0.5);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: white;
+        font-size: 13px;
+        font-weight: bold;
+      ">${number !== null ? number : ''}</div>
+    `,
+    iconSize: [30, 30],
+    iconAnchor: [15, 15]
+  });
+}
+
+function updateLayers() {
+  // いったん全レイヤーの表示をクリア
+  plannedSpotLayer.clearLayers();
+  otherSpotLayer.clearLayers();
+  shopLayer.clearLayers();
+  exhibitionLayer.clearLayers();
+  stationLayer.clearLayers();
+
+  // 今回の訪問順
+  const visitOrder = {
+    '伏見稲荷大社': 1,
+    '清水寺': 2,
+    '八坂神社': 3,
+    '祇園': 4,
+    '大極殿本舗 六角店': 5,
+    '平安神宮': 6,
+    '南禅寺': 7,
+    '銀閣寺': 8,
+    '哲学の道': 9,
+    '下鴨神社': 10,
+    'NEUTRAL': 11,
+    '金閣寺': 12
+  };
+  
+  // ① 観光地を表示
+  window.KYOTO_SPOTS.forEach(spot => {
+    if (currentRegion !== '全域' && spot.area !== currentRegion) {
+      return;
+    }
+
+    const googleMapsUrl =
+      `https://www.google.com/maps/dir/?api=1&destination=${spot.lat},${spot.lng}&travelmode=bicycling`;
+
+    const number = visitOrder[spot.name] || null;
+    
+    const marker = L.marker([spot.lat, spot.lng], {
+      icon: createPinIcon(
+        spot.planned ? '#E85D5D' : '#3985D6',
+        number
+      )
+    }).bindPopup(`
+      <strong>${spot.name}</strong><br>
+      地域：${spot.area}<br>
+      <a href="${googleMapsUrl}" target="_blank" rel="noopener">
+        自転車での経路をGoogleマップで見る
+      </a>
+    `);
+
+    if (spot.planned) {
+      marker.addTo(plannedSpotLayer);
+    } else {
+      marker.addTo(otherSpotLayer);
+    }
+  });
+
+  // ② お店・展示施設を表示
+  window.KYOTO_PLACES.forEach(place => {
+    if (currentRegion !== '全域' && place.area !== currentRegion) {
+      return;
+    }
+
+    const color = place.category === 'shop'
+      ? '#D69A36'
+      : '#269B83';
+
+    const number = visitOrder[place.name] || null;
+    
+    const marker = L.marker([place.lat, place.lng], {
+      icon: createPinIcon(color, number)
+    }).bindPopup(`
+      <strong>${place.name}</strong><br>
+      地域：${place.area}<br>
+      ${place.description}<br>
+      住所：${place.address}<br>
+      <a href="${place.url}" target="_blank" rel="noopener">
+        詳細・公式情報を見る
+      </a>
+    `);
+
+    if (place.category === 'shop') {
+      marker.addTo(shopLayer);
+    } else if (place.category === 'exhibition') {
+      marker.addTo(exhibitionLayer);
+    }
+  });
+
+  // ③ 鉄道駅を表示
+  window.KYOTO_STATIONS.forEach(station => {
+    if (currentRegion !== '全域' && station.area !== currentRegion) {
+      return;
+    }
+
+    L.circleMarker([station.lat, station.lng], {
+      radius: 6,
+      color: '#FFFFFF',
+      weight: 2,
+      fillColor: '#2675C9',
+      fillOpacity: 1
+    })
+      .bindPopup(`
+        <strong>${station.name}</strong><br>
+        地域：${station.area}
+      `)
+      .addTo(stationLayer);
+  });
+
+  // ④ 表示設定に応じて地図にレイヤーを追加・削除
+  if (showPlannedSpots) {
+    plannedSpotLayer.addTo(map);
+  } else {
+    map.removeLayer(plannedSpotLayer);
+  }
+
+  if (showOtherSpots) {
+    otherSpotLayer.addTo(map);
+  } else {
+    map.removeLayer(otherSpotLayer);
+  }
+
+  if (showShops) {
+    shopLayer.addTo(map);
+  } else {
+    map.removeLayer(shopLayer);
+  }
+
+  if (showExhibitions) {
+    exhibitionLayer.addTo(map);
+  } else {
+    map.removeLayer(exhibitionLayer);
+  }
+
+  if (showStationLayer) {
+    stationLayer.addTo(map);
+  } else {
+    map.removeLayer(stationLayer);
+  }
+}
+
+
+  // --------------------------------
+  // 7. 地域選択
+  // --------------------------------
+
+  function selectRegion(area, button) {
+    currentRegion = area;
+
+    document.querySelectorAll('#regionButtons button').forEach(btn => {
+      btn.classList.remove('active');
+    });
+
+    button.classList.add('active');
+
+    if (area === '全域') {
+      map.setView([35.015, 135.755], 12);
+    } else {
+      map.fitBounds(regionBounds[area], {
+        padding: [20, 20]
+      });
+    }
+
+    updateLayers();
+
+    const spotCount = window.KYOTO_SPOTS.filter(s =>
+      area === '全域' || s.area === area
+    ).length;
+
+    const stationCount = window.KYOTO_STATIONS.filter(s =>
+      area === '全域' || s.area === area
+    ).length;
+
+    document.getElementById('status').textContent =
+      `${area}：観光地 ${spotCount}か所、鉄道駅 ${stationCount}駅`;
+  }
+
+
+  // --------------------------------
+  // 8. 観光地・鉄道駅の表示切り替え
+  // --------------------------------
+
+  function togglePlannedSpots() {
+  showPlannedSpots = !showPlannedSpots;
+  document.getElementById('plannedSpotsButton').textContent =
+    showPlannedSpots ? '訪問予定 ON' : '訪問予定 OFF';
+  updateLayers();
+}
+
+  function toggleOtherSpots() {
+    showOtherSpots = !showOtherSpots;
+    document.getElementById('otherSpotsButton').textContent =
+      showOtherSpots ? 'その他観光地 ON' : 'その他観光地 OFF';
+    updateLayers();
+}
+
+  function toggleShops() {
+    showShops = !showShops;
+    document.getElementById('shopsButton').textContent =
+      showShops ? 'お店 ON' : 'お店 OFF';
+    updateLayers();
+}
+
+  function toggleExhibitions() {
+    showExhibitions = !showExhibitions;
+    document.getElementById('exhibitionsButton').textContent =
+      showExhibitions ? '展示・施設 ON' : '展示・施設 OFF';
+    updateLayers();
+}
+
+  function toggleStations() {
+    showStationLayer = !showStationLayer;
+    document.getElementById('stationsButton').textContent =
+      showStationLayer ? '鉄道駅 ON' : '鉄道駅 OFF';
+    updateLayers();
+}
+
+  // --------------------------------
+  // 9. 全域に戻る
+  // --------------------------------
+
+  function resetMap() {
+    const button = document.querySelector(
+      '#regionButtons button'
+    );
+
+    selectRegion('全域', button);
+  }
+
+
+  // --------------------------------
+  // 10. 初期表示
+  // --------------------------------
+
+  updateLayers();
+
+
+  // --------------------------------
+  // 11. 現在地の表示
+  // --------------------------------
+
+  let myLocationMarker = null;
+  let myLocationCircle = null;
+  let locationWatchId = null;
+
+  function showMyLocation() {
+    const status = document.getElementById('status');
+
+    if (!navigator.geolocation) {
+      status.textContent = 'このブラウザでは位置情報を利用できません。';
+      return;
+    }
+
+    status.textContent = '現在地を取得しています…';
+
+    if (locationWatchId !== null) {
+      navigator.geolocation.clearWatch(locationWatchId);
+    }
+
+    locationWatchId = navigator.geolocation.watchPosition(
+      position => {
+        const lat = position.coords.latitude;
+        const lng = position.coords.longitude;
+        const accuracy = position.coords.accuracy;
+
+        if (myLocationMarker) {
+          myLocationMarker.setLatLng([lat, lng]);
+          myLocationCircle.setLatLng([lat, lng]);
+          myLocationCircle.setRadius(accuracy);
+        } else {
+          myLocationMarker = L.marker([lat, lng])
+            .addTo(map)
+            .bindPopup('現在地');
+
+          myLocationCircle = L.circle([lat, lng], {
+            radius: accuracy,
+            color: '#2675d8',
+            fillOpacity: 0.1
+          }).addTo(map);
+        }
+
+        map.setView([lat, lng], 15);
+        status.textContent = '現在地を表示中です。';
+      },
+      error => {
+        status.textContent =
+          error.code === 1
+            ? '位置情報の利用が許可されていません。'
+            : '現在地を取得できませんでした。';
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 5000,
+        timeout: 15000
+      }
+    );
+  }
+
+
+  // --------------------------------
+  // 12. ページを離れたらGPSを停止
+  // --------------------------------
+
+  window.addEventListener('pagehide', () => {
+    if (locationWatchId !== null) {
+      navigator.geolocation.clearWatch(locationWatchId);
+    }
+  });
+
+</script>
+
+</body>
+</html>
